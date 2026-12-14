@@ -129,7 +129,9 @@ try:
     )
 except ImportError:  # pragma: no cover - exercised in environments without playwright
     sync_playwright = None
-    PlaywrightTimeout = Exception  # type: ignore[assignment,misc]
+
+    class PlaywrightTimeout(Exception):  # type: ignore[no-redef]
+        """Placeholder when playwright is not installed."""
 
 try:
     import trafilatura
@@ -157,9 +159,19 @@ from url_safety import (  # noqa: E402  (sys.path massage above is intentional)
     decode_body,
     make_safe_playwright_route_handler,
     new_guarded_context,
+    parse_header_option,
     read_bounded,
     safe_requests_get,
+    validate_custom_headers,
     validate_url_strict,
+)
+
+# Returned as ``error`` when custom headers meet a mode that may launch the
+# browser. fetch_page.py relays it for its own --render flag.
+HEADERS_NEED_RAW_MODE = (
+    "custom headers (--header) are sent on the raw HTTP path only; the "
+    "headless browser does not send them. Use render_page.py --mode never "
+    "or fetch_page.py without --render (or --render never)."
 )
 
 VIEWPORTS: dict[str, dict[str, int]] = {
@@ -692,6 +704,7 @@ def render_page(
     extract_content: bool = True,
     extract_accessibility: bool = False,
     user_agent: Optional[str] = None,
+    extra_headers: Optional[dict[str, str]] = None,
 ) -> dict:
     """Render or fetch ``url`` per the chosen mode. See module docstring.
 
@@ -700,6 +713,11 @@ def render_page(
     a Playwright CDP session and attached to ``result['accessibility_tree']``. Used by
     ``agent_ux_check.py`` for agent-friendliness scoring (Google AI
     optimization guide / web.dev agent UX criteria).
+
+    ``extra_headers``: custom request headers for the raw fetch, sent only
+    to ``url``'s origin and dropped on a redirect hop to any other origin.
+    Only ``mode='never'`` accepts them; any other mode returns
+    :data:`HEADERS_NEED_RAW_MODE` as ``error`` before a request is made.
     """
     result: dict = {
         "url": url,
@@ -734,6 +752,21 @@ def render_page(
         result["error"] = f"Invalid viewport: {viewport!r}"
         return result
 
+    # Custom headers go on the raw HTTP path only. The headless browser does
+    # not send them: Playwright cannot attach a header to one origin's
+    # requests without fetching them itself from the driver, outside the
+    # browser egress guard and the page size cap. A render without them
+    # would show the gate the headers were meant to pass, so refuse instead
+    # of quietly rendering a different page.
+    if extra_headers and mode != "never":
+        result["error"] = HEADERS_NEED_RAW_MODE
+        return result
+    try:
+        valid_extra = validate_custom_headers(extra_headers) if extra_headers else None
+    except ValueError as exc:
+        result["error"] = f"invalid header: {exc}"
+        return result
+
     # Pre-flight SSRF check.
     try:
         norm_url, _pinned_ip = validate_url_strict(url)
@@ -744,7 +777,13 @@ def render_page(
 
     # Step 1: raw fetch (always; needed for SPA detection and as a baseline).
     try:
-        resp = safe_requests_get(norm_url, timeout=30, allow_redirects=True, stream=True)
+        resp = safe_requests_get(
+            norm_url,
+            extra_headers=valid_extra,
+            timeout=30,
+            allow_redirects=True,
+            stream=True,
+        )
         # Streamed so the body is read under the cap; .content must not be
         # read after this.
         try:
@@ -927,7 +966,26 @@ def render_page(
             except Exception:
                 pass
 
+    for field in ("content", "raw_content", "extracted_text"):
+        if isinstance(result.get(field), str):
+            result[field] = _strip_unsafe_text_chars(result[field])
+
     return result
+
+
+def _strip_unsafe_text_chars(value: str) -> str:
+    """Delete invisible zero-width, bidi, control, and Unicode Tag characters."""
+    try:
+        from parse_html import strip_unsafe_text_chars as _strip
+    except ImportError:
+        return re.sub(
+            r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+            r"\u00ad\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff"
+            r"\U000e0000-\U000e007f]",
+            "",
+            value,
+        )
+    return _strip(value)
 
 
 def _non_negative_int(value: str) -> int:
@@ -944,7 +1002,12 @@ def _json_summary(result: dict, *, max_text: int = 0) -> dict:
     content fields and record the original and returned character counts.
     """
     summary = dict(result)
-    full_content = result.get("content") or result.get("raw_content") or ""
+    for field in ("content", "raw_content", "extracted_text"):
+        if isinstance(summary.get(field), str):
+            summary[field] = _strip_unsafe_text_chars(summary[field])
+    full_content = summary.get("content") or summary.get("raw_content") or ""
+    if summary.get("mode_used") == "raw" and summary.get("content") == summary.get("raw_content"):
+        summary["raw_content"] = None
     summary["structured_data"] = _extract_json_ld(full_content)
     truncation = {"limit": max_text or None, "fields": {}}
     for field in ("content", "raw_content", "extracted_text"):
@@ -1023,8 +1086,29 @@ def _cli() -> None:
             "normal --json output contains summaries only"
         ),
     )
+    parser.add_argument(
+        "--header",
+        "-H",
+        action="append",
+        default=[],
+        help=(
+            "custom HTTP request header in 'Name: Value' format (repeatable), "
+            "for a staging site behind an access header. Raw HTTP only: "
+            "requires --mode never, sent only to the URL's origin and dropped "
+            "on a redirect to any other origin"
+        ),
+    )
     parser.add_argument("--output", "-o", help="write HTML content to file")
     args = parser.parse_args()
+
+    extra_headers: dict[str, str] = {}
+    for raw_header in args.header:
+        try:
+            name, val = parse_header_option(raw_header)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(2)
+        extra_headers[name] = val
 
     effective_mode = "always" if args.a11y_tree else args.mode
     res = render_page(
@@ -1035,16 +1119,23 @@ def _cli() -> None:
         block_resources=args.block or None,
         extract_content=not args.no_extract,
         extract_accessibility=args.a11y_tree,
+        extra_headers=extra_headers or None,
     )
 
     full_content = res.get("content") or res.get("raw_content") or ""
     if args.json_ld_output:
+        parent = os.path.dirname(args.json_ld_output)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         extraction = _extract_json_ld(full_content, include_full=True)
         with open(args.json_ld_output, "w", encoding="utf-8") as fh:
             json.dump(extraction, fh, indent=2, ensure_ascii=False)
 
     output_written = False
     if args.output and not res["error"]:
+        parent = os.path.dirname(args.output)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         with open(args.output, "w", encoding="utf-8") as fh:
             fh.write(res["content"] or "")
         output_written = True
