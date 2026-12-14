@@ -3,6 +3,14 @@
 
 import { LOWER_RUNS, LOWER_SPECIALS, PACKED_RANGES } from './pyUnicode.ts';
 
+/** An exception Python raises out of the checks, named as Python names it, so a page that stops the script stops the port the same way. */
+export class PyError extends Error {
+  constructor(type: string, message: string) {
+    super(message);
+    this.name = type;
+  }
+}
+
 /**
  * Python's round(x, digits): the exact value of the double is rounded, and a
  * value exactly halfway goes to the even neighbour. JavaScript rounds a half
@@ -86,6 +94,40 @@ export function inTable(name: Table, cp: number): boolean {
     else return true;
   }
   return false;
+}
+
+/**
+ * The value of one of Python's decimal digits (str.isdecimal), in any script.
+ * Unicode keeps each script's digits as one run of ten starting at zero, and
+ * the table joins runs that touch, so the value is the distance from the start
+ * of the joined run, counted in tens.
+ */
+export function pyDecimalValue(ch: string): number {
+  const point = ch.codePointAt(0) ?? 0;
+  const ranges = pyTable('decimal');
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (point < ranges[mid][0]) hi = mid - 1;
+    else if (point > ranges[mid][1]) lo = mid + 1;
+    else {
+      let at = mid;
+      while (at > 0 && ranges[at - 1][1] === ranges[at][0] - 1) at--;
+      return (point - ranges[at][0]) % 10;
+    }
+  }
+  return -1;
+}
+
+/** A string of Python's decimal digits with each made ASCII, as int() and float() read them. */
+export function pyAsciiDigits(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    const value = inTable('decimal', ch.codePointAt(0) ?? 0) ? pyDecimalValue(ch) : -1;
+    out += value >= 0 ? String(value) : ch;
+  }
+  return out;
 }
 
 /** A regular expression class for a table. Code points past U+FFFF need the u flag. */

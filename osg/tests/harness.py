@@ -59,7 +59,9 @@ def robots(payload: dict) -> dict:
 
 
 def llms(payload: dict) -> dict:
-    return agentic_check._lighthouse_llms_txt(payload["status"], payload["content"])
+    return agentic_check._lighthouse_llms_txt(
+        payload["status"], payload["content"], payload.get("content_type")
+    )
 
 
 def content(payload: dict) -> dict:
@@ -101,9 +103,10 @@ def html_text(payload: dict) -> list:
 def json_errors(payload: dict) -> list:
     """What page_checks writes after "block N: " for each text, or None when json.loads reads it."""
     out = []
+    constant = page_checks._reject_json_constant if payload.get("reject") else None
     for text in payload["texts"]:
         try:
-            json.loads(text)
+            json.loads(text, parse_constant=constant)
             out.append(None)
         except RecursionError:
             out.append("nested too deeply to parse")
@@ -172,6 +175,7 @@ def regex_probes(payload: dict) -> list:
     out = []
     for text in payload["texts"]:
         placeholder = page_checks._PLACEHOLDER_RE.search(text)
+        directive = page_checks._AI_DIRECTIVE_RE.search(text)
         cta = metadata_template._CTA_TAIL_RE.search(text)
         out.append(
             [
@@ -184,10 +188,79 @@ def regex_probes(payload: dict) -> list:
                     bool(agentic_check._LLMS_LH_H1.search(text)),
                     bool(agentic_check._LLMS_LH_SUMMARY.search(text)),
                     bool(agentic_check._LLMS_LH_H2.search(text)),
+                    agentic_check._llms_has_markdown_link(text),
                 ],
                 cta.group(1) if cta else None,
+                [directive.start(), directive.end()] if directive else None,
             ]
         )
+    return out
+
+
+def json_walk(payload: dict) -> list:
+    """The strings page_checks' AI-directive scan visits in each list of JSON-LD texts, in order, as UTF-16 hex."""
+    out = []
+    for texts in payload["blocks"]:
+        parsed = []
+        for raw in texts:
+            try:
+                parsed.append(json.loads(raw, parse_constant=page_checks._reject_json_constant))
+            except (ValueError, RecursionError):
+                continue
+        stack = list(reversed(parsed))
+        visited = 0
+        strings = []
+        while stack and visited < page_checks._MAX_SCHEMA_SCAN_NODES:
+            value = stack.pop()
+            visited += 1
+            if isinstance(value, str):
+                # As UTF-16 in hex: a lone surrogate from a \ud800 escape can't be printed as UTF-8.
+                strings.append(value.encode("utf-16-le", "surrogatepass").hex())
+            elif isinstance(value, dict):
+                stack.extend(reversed(list(value.values())))
+            elif isinstance(value, list):
+                stack.extend(reversed(value))
+        out.append(strings)
+    return out
+
+
+def images(payload: dict) -> list:
+    """For each document, each <img>: select_image_src with and without the page URL, classify_image and the control name tests."""
+    import parse_html
+
+    out = []
+    for doc in payload["documents"]:
+        soup = BeautifulSoup(doc["html"], page_checks._HTML_PARSER)
+        id_map = {}
+        for el in soup.find_all(id=True):
+            el_id = page_checks._attr(el, "id")
+            if el_id and el_id not in id_map:
+                id_map[el_id] = el
+        rows = []
+        try:
+            for img in soup.find_all("img"):
+                src = parse_html.select_image_src(img)
+                resolved = parse_html.select_image_src(img, doc["url"])
+                image_class, reason = parse_html.classify_image(img, resolved or src, id_map=id_map)
+                control = parse_html.find_enclosing_control(img)
+                rows.append(
+                    [
+                        src,
+                        resolved,
+                        image_class,
+                        reason,
+                        parse_html.control_image_has_accessible_name(img, id_map=id_map),
+                        None if control is None else control.name,
+                        None if control is None else parse_html.control_has_own_label(control, img, id_map=id_map),
+                    ]
+                )
+            links = [
+                parse_html.control_has_own_label(a, target_img=None, id_map=id_map)
+                for a in soup.find_all("a", href=True)
+            ]
+            out.append({"images": rows, "links": links})
+        except Exception as exc:  # noqa: BLE001 - the port must fail the same way
+            out.append({"error": f"{type(exc).__name__}: {exc}"})
     return out
 
 
@@ -325,13 +398,17 @@ HANDLERS = {
     "trees": trees,
     "py-text": py_text,
     "regex-probes": regex_probes,
+    "json-walk": json_walk,
+    "images": images,
     "sitemaps": sitemaps,
     "xml-trees": xml_trees,
     "ignore-case": ignore_case,
     "robots-batch": batch(robots, "texts", "text"),
     "llms-batch": lambda payload: [
-        llms({"status": 200, "content": text}) for text in payload["texts"]
+        llms({"status": 200, "content": text, "content_type": content_type})
+        for text, content_type in zip(payload["texts"], payload.get("types") or [None] * len(payload["texts"]))
     ],
+    "llms-cases": lambda payload: [llms(case) for case in payload["cases"]],
     "content-batch": batch(content, "texts", "text"),
     "metadata-batch": batch(metadata, "pairs", ""),
 }

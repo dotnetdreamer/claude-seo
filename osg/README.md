@@ -23,17 +23,18 @@ ways:
 
 | File | Follows |
 | --- | --- |
-| `checks/pageChecks.ts` | `scripts/page_checks.py`: all 47 on-page checks, same ids, thresholds, severities, messages and facts |
+| `checks/pageChecks.ts` | `scripts/page_checks.py`: all 49 on-page checks and the `ai-directive-text` security check, same ids, thresholds, severities, messages and facts |
+| `checks/images.ts` | `scripts/parse_html.py`: the parts page_checks.py imports, which say whether a picture is content, part of a control or decorative, where it really loads from, and whether a control has a name |
 | `checks/aiAccess.ts` | `scripts/agentic_check.py`: robots.txt groups for AI crawlers and agents, and the server-rendered check |
-| `checks/llms.ts` | `scripts/agentic_check.py`: llms.txt by the Lighthouse rules |
+| `checks/llms.ts` | `scripts/agentic_check.py`: llms.txt by the Lighthouse 13.8 rules, an HTML page in its place included |
 | `checks/contentQuality.ts` | `scripts/content_quality.py`: filler, AI phrasing, repetition and density |
 | `checks/metadataTemplate.ts` | `scripts/metadata_template.py`: machine-made title and description pairs |
 | `checks/sitemap.ts` | `scripts/sitemap_discovery.py`: what a sitemap answer is (`_read_body`, `_classify`, `_xml_entries`): an index, a sitemap, an RSS or Atom feed, a text sitemap, or nothing it accepts, with its reason |
 | `checks/xml.ts` | XML as lxml (libxml2 2.14) reads it for that check: strict, no DTD, namespaces and their URIs checked, and lxml's rule that a document whose last report was a warning is well formed |
 | `checks/gzip.ts` | Python's `gzip` module over zlib's inflate: every member, zero padding, CRC and length checks, the 50 MiB limit |
-| `checks/html.ts`, `checks/libxml.ts`, `checks/entities.ts` | the tree BeautifulSoup builds with lxml: libxml2 2.14's HTML parser and its tables, and BeautifulSoup's strings |
+| `checks/html.ts`, `checks/libxml.ts`, `checks/entities.ts` | the tree BeautifulSoup builds with lxml: libxml2 2.14's HTML parser and its tables, comments, and BeautifulSoup's strings |
 | `checks/py.ts`, `checks/pyUnicode.ts` | Python's string rules: its whitespace, `\w`, `\d`, `\b`, `re.I`, `strip()`, `split()`, `lower()`, `len()`, `sorted()` and `repr()`, from Python's own tables |
-| `checks/pyJson.ts` | Python's `json.loads`: what it reads (NaN too) and its error messages, for the JSON-LD check |
+| `checks/pyJson.ts` | Python's `json.loads`: what it reads (NaN too, or refused as page_checks.py refuses it), its error messages and the values it gives, for the JSON-LD check and the AI-directive scan |
 | `checks/decode.ts`, `checks/codecs.ts` | `scripts/url_safety.py`'s `decode_body`: a page's bytes made text with Python's codec lookup and its one-byte codecs |
 | `checks/url.ts` | the parts of `urllib.parse` the checks use, and where its `urlsplit` raises `ValueError` |
 
@@ -93,13 +94,22 @@ any difference in a finding, its evidence text, a count, a fact or a verdict:
   and title pairs in `tests/fixtures/`.
 - `tests/generated.test.ts`: over 30,000 character references (every HTML5
   name, numbers, stray ampersands), 6,000 broken JSON-LD blocks down to the
-  depth where Python gives up, Python's string rules on every code point and
-  20,000 random strings, and 8,000 made-up byte strings, Content-Type headers
-  and meta tags through `decode_body`.
+  depth where Python gives up, read with NaN allowed and refused, the strings
+  the AI-directive scan reads from 1,500 lists of them, Python's string rules
+  on every code point and 20,000 random strings, and 8,000 made-up byte
+  strings, Content-Type headers and meta tags (behind comments, quotes and
+  unfinished tags) through `decode_body`.
 - `tests/fuzz.test.ts`: 3,000 made-up pages (set `FUZZ_PAGES` for more),
   built from every tag and attribute a check reads and from the characters
-  Python and JavaScript read differently, and 3,000 each of robots.txt files,
-  llms.txt files, copy and title pairs (`FUZZ_TEXTS`).
+  Python and JavaScript read differently (hidden text with instructions for
+  AI tools, pictures in controls, a `<base>` behind mixed content, headings
+  in menus and sidebars), and 3,000 each of robots.txt files, llms.txt files
+  with their Content-Types, copy and title pairs (`FUZZ_TEXTS`).
+- `tests/images.test.ts`: 4,000 made-up documents (`FUZZ_IMAGES`) of
+  pictures in buttons, links, labels, widget roles, tooltips and hidden or
+  presentational parts, with every size, srcset and tracking address the
+  rules read: each picture's address, class, reason and control name against
+  `parse_html.py`.
 - `tests/trees.test.ts`: 4,000 made-up documents (`FUZZ_TREES`) parsed by
   BeautifulSoup with lxml and by `html.ts`, the trees compared node by node:
   elements, attributes and each string with its kind.

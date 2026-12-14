@@ -5,7 +5,7 @@
 // The AI-pattern phrases come from the Wikipedia "AI Cleanup" project's
 // catalogue of LLM-typical phrasing (CC BY-SA 4.0), as the script cites.
 
-import { PY_DIGIT, PY_SPACE, PY_WORD, pyClass, pyLower, pyMatchesAfterNonWord, pyRound, pyRoundInt, pyStrip, WORD_CHAR } from './py.ts';
+import { PY_DIGIT, PY_SPACE, PY_WORD, pyClass, pyLower, pyMatchesAfterNonWord, pyRound, pyRoundInt, pySplit, pyStrip, WORD_CHAR } from './py.ts';
 
 export const FILLER_PHRASES = [
   "it's important to note that",
@@ -130,7 +130,8 @@ export function numberAndEntityMatches(text: string): [string[], string[]] {
 
 /** _phrase_hits. Exported for the parity tests (regexes.test.ts). */
 export function phraseHits(text: string, patterns: readonly string[]): string[] {
-  const lowered = pyLower(text);
+  // Line breaks, no-break spaces and a typeset apostrophe don't change which phrases count.
+  const lowered = pySplit(pyLower(text).replace(/\u2019/g, "'")).join(' ');
   return patterns.filter((pattern) => {
     let regex = phraseCache.get(pattern);
     if (!regex) {

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseHtml, find, findAll, rawText } from '../checks/html.ts';
 import { NAMED_REFERENCES } from '../checks/entities.ts';
 import { pythonJsonError } from '../checks/pyJson.ts';
+import { jsonLdStrings } from '../checks/pageChecks.ts';
 import { decodeBody } from '../checks/decode.ts';
 import { PY_DIGIT, PY_WORD, pyBoundaryAt, pyIsAlnum, pyIsAlpha, pyIsSpace, pyLower, pyLstrip, pyRepr, pyRstrip, pySorted, pySplit, pyStrip } from '../checks/py.ts';
 import { callPython } from './python.ts';
@@ -82,8 +83,8 @@ test('character references: every HTML5 name, numbers and stray ampersands', () 
   assert.ok(unique.length > 30000, `only ${unique.length} cases`);
 });
 
-test("JSON-LD errors: Python's words at Python's positions, and its nesting limit", () => {
-  const random = seeded(77);
+/** Valid JSON-LD with a few characters added, removed or swapped, and nesting either side of Python's limits. */
+function jsonTexts(random: () => number, count: number): string[] {
   const seeds = [
     JSON.stringify(
       { '@context': 'https://schema.org', '@type': 'MobileApplication', name: 'Juniper \u{E9}t\u{E9} \u{1F600}', offers: { '@type': 'Offer', price: 0 }, aggregateRating: { ratingValue: 4.8 } },
@@ -99,7 +100,7 @@ test("JSON-LD errors: Python's words at Python's positions, and its nesting limi
     '\\u', '\\ud83d', '\\udc00', 'true', 'null', 'NaN', 'Infinity', '\u{E9}', '\u{1F600}', '\u{FEFF}', '\u0000', '\u001f', "'",
   ];
   const texts: string[] = ['', ' ', 'NaN', '-Infinity', '\u{FEFF}{}', '01', '1e+', '"\\u1234', String.raw`"\ud800\u12"`, '[1,]', '{"a":1,}', '{,}', '[,]'];
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < count; i++) {
     const text = chars(pick(random, seeds));
     const edits = 1 + Math.floor(random() * 3);
     for (let e = 0; e < edits; e++) {
@@ -111,7 +112,7 @@ test("JSON-LD errors: Python's words at Python's positions, and its nesting limi
     }
     texts.push(text.join(''));
   }
-  for (const depth of [9993, 9994, 9995, 9997, 9998, 9999]) {
+  for (const depth of [9993, 9994, 9995, 9996, 9997, 9998, 9999]) {
     const open = '['.repeat(depth);
     const close = ']'.repeat(depth);
     texts.push(
@@ -125,15 +126,55 @@ test("JSON-LD errors: Python's words at Python's positions, and its nesting limi
       '{"a":'.repeat(depth) + '1' + '}'.repeat(depth)
     );
   }
+  for (const depth of [9994, 9995, 9996]) {
+    texts.push('['.repeat(depth) + 'Infinity' + ']'.repeat(depth), '{"a":'.repeat(depth) + '-Infinity' + '}'.repeat(depth));
+  }
   for (const digits of [4300, 4301]) texts.push('1'.repeat(digits), '-' + '1'.repeat(digits), '[' + '9'.repeat(digits) + '.0]');
-  const py: Array<string | null> = harness('json-errors', { texts });
+  return texts;
+}
+
+test("JSON-LD errors: Python's words at Python's positions, and its nesting limit, with NaN and the infinities read and refused", () => {
+  const texts = jsonTexts(seeded(77), 6000);
+  for (const reject of [false, true]) {
+    const py: Array<string | null> = harness('json-errors', { texts, reject });
+    const differences: string[] = [];
+    texts.forEach((text, index) => {
+      const ts = pythonJsonError(text, reject);
+      if (ts !== py[index]) differences.push(`${JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}...` : text)}: ${ts} vs ${py[index]}`);
+    });
+    assert.deepEqual(differences.slice(0, 20), [], `${differences.length} of ${texts.length} texts differ (constants ${reject ? 'refused' : 'read'})`);
+    assert.ok(py.filter((answer) => answer !== null).length > 3000, 'most of the texts should be broken');
+    if (reject) assert.ok(py.filter((answer) => answer?.startsWith('Invalid JSON constant')).length > 50, 'some texts are refused for a constant');
+  }
+});
+
+test('JSON-LD strings: the ones the AI-directive scan reads, in its order, up to its 10,000 values', () => {
+  const random = seeded(4242);
+  const texts = jsonTexts(random, 3000);
+  const blocks: string[][] = [];
+  for (let i = 0; i < 1500; i++) blocks.push(Array.from({ length: Math.floor(random() * 4) }, () => pick(random, texts)));
+  const strings = (count: number) => Array.from({ length: count }, (_, at) => `s${at}`);
+  blocks.push(
+    ['{"a": "x", "b": "y", "a": "z"}', '["first", {"k": ["second", "third"]}, "fourth"]'],
+    [JSON.stringify(strings(12000))],
+    [JSON.stringify(strings(4000)), JSON.stringify(strings(4000)), JSON.stringify(strings(4000))],
+    [JSON.stringify([[[strings(9997)]]]), '"after"'],
+    [JSON.stringify([[[strings(9996)]]]), '"after"'],
+    [JSON.stringify(strings(150000))],
+    [JSON.stringify({ a: strings(5000), b: { c: strings(5000) }, d: 'late' })],
+    ['["NaN", NaN]', '["kept"]'],
+    ['"\\ud800"', '"\\udc00x"', '"\\ud83d\\ude00"', '"\\ude00\\ud83d"'],
+    ['[' + '['.repeat(9990) + '"deep"' + ']'.repeat(9990) + ']'],
+    []
+  );
+  const py: string[][] = harness('json-walk', { blocks });
   const differences: string[] = [];
-  texts.forEach((text, index) => {
-    const ts = pythonJsonError(text);
-    if (ts !== py[index]) differences.push(`${JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}...` : text)}: ${ts} vs ${py[index]}`);
+  blocks.forEach((raws, index) => {
+    const ts = Array.from(jsonLdStrings(raws), (value) => Buffer.from(value, 'utf16le').toString('hex'));
+    if (JSON.stringify(ts) !== JSON.stringify(py[index])) differences.push(`${JSON.stringify(raws).slice(0, 120)}: ${ts.length} strings vs ${py[index].length}`);
   });
-  assert.deepEqual(differences.slice(0, 20), [], `${differences.length} of ${texts.length} texts differ`);
-  assert.ok(py.filter((answer) => answer !== null).length > 3000, 'most of the texts should be broken');
+  assert.deepEqual(differences.slice(0, 20), [], `${differences.length} of ${blocks.length} blocks differ`);
+  assert.ok(py.filter((found) => found.length > 0).length > 300, 'many blocks have strings to read');
 });
 
 test("Python's string rules: lower, strip, split, repr, \\w, \\d, \\b and sort, on every code point and on random strings", () => {
@@ -210,10 +251,22 @@ test("page bytes: decode_body's choice of codec and Python's codecs, on made-up 
         `<meta charset="${label}">`, `<META CHARSET=${label}>`, `<meta charset=${label}/>`, `<meta http-equiv="Content-Type" content="text/html; charset=${label}">`,
         `<meta content="text/html;charset=${label}" http-equiv=content-type>`, `<meta content="text/html; charset=${label}">`, `<meta property="og:image" content="https://x.example/?charset=${label}">`,
         `<meta charset="${label}" charset="utf-8">`, `<meta\u{1C}charset=${label}>`, `<meta charset = ' ${label} '>`,
+        `<meta/charset=${label}>`, `<meta\fcharset=${label}>`, `<META\tCHARSET="${label}">`, `<metax charset=${label}>`, `<meta charset=${label}/ >`, `<meta charset="">`,
+        `<meta http-equiv=content-type http-equiv=x content="charset=${label}">`, `<meta content="charset=${label}" content="charset=utf-8" http-equiv=CONTENT-TYPE>`,
+        `<meta http-equiv='Content-Type' content='text/html; charset="${label}"'>`, `<meta content="a>b" charset=${label}>`, `<meta charset='${label}`, `<meta charset=${label}`,
+        `<meta name=x content=y charset=${label} =z>`, `<meta ="x" charset=${label}>`, `<meta a=b=c charset=${label}>`, `<meta charset\u{0}=${label}>`,
       ]);
+      // Things before the tag the prescan has to step over, or that hide it.
+      const before = random() < 0.4
+        ? pick(random, [
+            '<!-- <meta charset=koi8-r> -->', '<!-- > <meta charset=koi8-r> -->', '<!--->x<meta charset=koi8-r>-->', '<!--', '<!-->', '<!--->', '<!x <meta charset=koi8-r>', '<? <meta charset=koi8-r> ?>', '</x <meta charset=koi8-r>',
+            '<a title="<meta charset=koi8-r>">', "<a title='>'>", '<a title=">', '<a b=c', '<p>', '< meta charset=koi8-r>', '<1 meta>', '</>', '<a/b>', '<a\u{E9}>',
+            '<m\u{E9}ta charset=koi8-r>', '<\u{C3}\u{A9}>', '<!doctype html>', '<html lang="x">', '<head>', '<a=">"', '<a ="b>',
+          ])
+        : '';
       const at = random() < 0.15 ? body.length + 4100 : Math.floor(random() * (body.length + 1));
       while (body.length < at) body.push(0x20);
-      body.splice(at, 0, ...Array.from(new TextEncoder().encode(meta)));
+      body.splice(at, 0, ...Array.from(new TextEncoder().encode(before + meta)));
     }
     const header = random() < 0.5 ? '' : pick(random, ['text/html', 'text/html; charset=', 'text/html;charset=', 'text/html; CHARSET = ', 'text/html; charset="', 'application/xhtml+xml; charset=']) + (random() < 0.8 ? pick(random, LABELS) : '');
     cases.push({ bytes: Buffer.from(body).toString('base64'), content_type: header });
@@ -221,8 +274,14 @@ test("page bytes: decode_body's choice of codec and Python's codecs, on made-up 
   const py: Array<string | { error: string }> = harness('decode', { cases });
   const differences: string[] = [];
   cases.forEach((item, index) => {
-    const ts = decodeBody(new Uint8Array(Buffer.from(item.bytes, 'base64')), item.content_type);
+    let ts: string | { error: string };
+    try {
+      ts = decodeBody(new Uint8Array(Buffer.from(item.bytes, 'base64')), item.content_type);
+    } catch (error) {
+      ts = { error: String(error) };
+    }
     if (JSON.stringify(ts) !== JSON.stringify(py[index])) differences.push(`${item.content_type} ${item.bytes.slice(0, 60)}: ${JSON.stringify(ts).slice(0, 80)} vs ${JSON.stringify(py[index]).slice(0, 80)}`);
   });
   assert.deepEqual(differences.slice(0, 12), [], `${differences.length} of ${cases.length} cases differ`);
+  assert.ok(py.filter((answer) => typeof answer !== 'string').length > 0, 'a label with a NUL in it stops decode_body');
 });

@@ -12,6 +12,7 @@ export {
   charLength,
   PAGE_CHECKS,
   PAGE_CHECK_IDS,
+  SECURITY_CHECKS,
   SEVERITY_ORDER,
   THRESHOLDS,
   TITLE_MIN_CHARS,
@@ -20,6 +21,8 @@ export {
   META_DESCRIPTION_MAX_CHARS,
   THIN_CONTENT_MIN_WORDS,
   type PageCheckId,
+  type SecurityCheckId,
+  type FindingId,
   type PageCheckResult,
   type PageFinding,
   type PageFacts,
@@ -44,11 +47,11 @@ export {
   type RobotsAudit,
   type CheckStatus,
 } from './aiAccess.ts';
-export { lighthouseLlmsTxt, type LlmsVerdict } from './llms.ts';
+export { lighthouseLlmsTxt, LLMS_HTML_ERROR, type LlmsVerdict } from './llms.ts';
 export { analyseText, FILLER_PHRASES, AI_PATTERNS, type ContentQuality } from './contentQuality.ts';
 export { analyseMetadata, analyseMetadataPairs, type MetadataResult, type MetadataSiteResult, type MetadataSignal } from './metadataTemplate.ts';
-export { pyRound } from './py.ts';
-export { pythonJsonError, NESTED_TOO_DEEPLY } from './pyJson.ts';
+export { pyRound, PyError } from './py.ts';
+export { pythonJsonError, pythonJsonValue, NESTED_TOO_DEEPLY, type PyJsonValue } from './pyJson.ts';
 export { decodeEntities } from './html.ts';
 export { decodeBody, decodeAs, pythonCodec, charsetFromContentType, metaCharset } from './decode.ts';
 export { readSitemapBody, MAX_SITEMAP_BYTES, type SitemapBody, type SitemapEntry, type SitemapKind } from './sitemap.ts';
@@ -56,6 +59,7 @@ export { readSitemapBody, MAX_SITEMAP_BYTES, type SitemapBody, type SitemapEntry
 /** Which Python scripts these files follow, for the app's notes and the sync skill. */
 export const PORTED_FROM = [
   'scripts/page_checks.py',
+  'scripts/parse_html.py (select_image_src, classify_image, control_has_own_label, control_image_has_accessible_name)',
   'scripts/agentic_check.py (robots.txt, llms.txt, server-rendered)',
   'scripts/content_quality.py',
   'scripts/metadata_template.py',

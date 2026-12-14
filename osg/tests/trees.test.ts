@@ -39,7 +39,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-/** BeautifulSoup's string kinds, as html.ts names them; comments and declarations are not kept there. */
+/** BeautifulSoup's string kinds, as html.ts names them; doctypes and declarations are not kept there. */
 const KINDS: Record<string, string | null> = {
   NavigableString: 'text',
   RubyTextString: 'rt',
@@ -47,7 +47,7 @@ const KINDS: Record<string, string | null> = {
   Script: 'script',
   Stylesheet: 'style',
   TemplateString: 'template',
-  Comment: null,
+  Comment: 'comment',
   Doctype: null,
   Declaration: null,
   CData: null,
@@ -89,7 +89,10 @@ test('trees: html.ts builds the tree lxml builds', () => {
     '<html lang="en">', '<head>', '<body class="b">', '<frameset>', '<frame src="f">', '<div/>', '<span/>', '<p/>', '<br/>', '<script/>', '<title/>', '<a href="x"/>', '<body/>', '<html/>',
     '<wbr>', '<embed src="e">', '<source src="s">', '<plaintext>', '<xmp>a<b>c</xmp>', '<rt>r</rt>', '<ruby>a<rt>b</rt><rp>(</rp></ruby>', '<textarea> t &amp; </textarea>', '<pre>\n  p</pre>',
     '<script><!-- <script> </script> --></script>', '<div a="1" A="2" b=\'3\' c=4 d>', '<div constructor="x" __proto__="y">', '<p class="a\u{1C}b">', '<DIV CLASS="X">', '<a href=x/>', '< p>', '<3', 'a<',
+    '<!--  -->', '<!--\n\n-->', '<!--\t-->', '<pre><!----></pre>', '<pre>a<!--  -->b</pre>', '<!-- x -- y -->', '<!--a<!--b-->', '<!---x-->', '<!-- --->', '<!x>', '<!>', '<?>', '</ >',
   ];
+  // A comment the page leaves open runs to the end, so these go last.
+  const OPEN_COMMENTS = ['<!--', '<!---', '<!-- open', '<!--a-', '<!--a--', '<!--a--!', '<!--a---', '<!--a--!-', '<!--a--!x', '<!--<!--', '<!x', '<?x', '</1', '<!--\n-'];
   const documents: string[] = [];
   for (let n = 0; n < TREES; n++) {
     const parts: string[] = [];
@@ -107,6 +110,7 @@ test('trees: html.ts builds the tree lxml builds', () => {
       parts.push(roll < 0.35 ? pick(TEXT) : roll < 0.6 ? pick(OPEN) : roll < 0.75 ? pick(CLOSE) : roll < 0.85 ? pick(VOID) : roll < 0.93 ? pick(HEAD) : pick(OTHER));
     }
     if (structured && random() < 0.7) parts.push(pick(['</body></html>', '</body>', '</html>']));
+    if (random() < 0.1) parts.push(pick(OPEN_COMMENTS));
     documents.push(parts.join(''));
   }
   if (process.env.TREES_DUMP) fs.writeFileSync(process.env.TREES_DUMP, JSON.stringify({ documents }));

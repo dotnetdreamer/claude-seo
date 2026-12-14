@@ -82,10 +82,18 @@ for (const file of fs.readdirSync(llmsDir).filter((name) => name.endsWith('.txt'
   });
 }
 
-test('llms.txt: answers other than 200', () => {
-  for (const status of [null, 404, 500]) {
-    assert.deepEqual(lighthouseLlmsTxt(status, null), harness('llms', { status, content: null }), `status ${status}`);
+test('llms.txt: answers other than 200, a 200 with no body, and HTML by its Content-Type', () => {
+  const cases: Array<{ status: number | null; content: string | null; content_type: string | null }> = [];
+  for (const status of [null, 200, 204, 301, 399, 400, 404, 428, 429, 430, 499, 500, 503]) cases.push({ status, content: null, content_type: null });
+  for (const contentType of [null, 'text/plain', 'text/html', 'text/html; charset=utf-8', 'application/xhtml+xml', 'TEXT/HTML']) {
+    for (const content of ['<head>\n# Pebble\n> x\n[a](b)', '<!doctype html><html>', '# Pebble\n\n> Notes.\n\n## Docs\n\n- [Home](https://pebble.example/)\n']) {
+      cases.push({ status: 200, content, content_type: contentType });
+    }
   }
+  const py = harness('llms-cases', { cases });
+  cases.forEach((item, index) => {
+    assert.deepEqual(lighthouseLlmsTxt(item.status, item.content, item.content_type), py[index], JSON.stringify(item));
+  });
 });
 
 const textDir = path.join(here, 'fixtures', 'text');

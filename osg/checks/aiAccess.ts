@@ -73,7 +73,8 @@ export function parseRobots(text: string): ParsedRobots {
       lastWasAgent = true;
       continue;
     }
-    lastWasAgent = false;
+    // Only a rule ends a group's user-agent lines (RFC 9309, 2.2.4): a sitemap or another record between them doesn't.
+    if (field === 'allow' || field === 'disallow') lastWasAgent = false;
     if (field === 'sitemap') parsed.sitemaps.push(value);
     else if (field === 'agentmap') parsed.agentmap.push(value);
     else if (current === null) {
