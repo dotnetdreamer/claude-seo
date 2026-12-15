@@ -5,7 +5,7 @@
   "jobs": {
     "fix-plan": {
       "about": "Turn the site check's findings into a short, ordered plan.",
-      "maxCharacters": 60000,
+      "maxCharacters": 80000,
       "files": [
         "skills/seo/references/quality-gates.md",
         "skills/seo-technical/SKILL.md",
@@ -44,7 +44,7 @@
     },
     "ask": {
       "about": "Answer the user's own questions about their site.",
-      "maxCharacters": 60000,
+      "maxCharacters": 80000,
       "files": [
         "skills/seo/references/quality-gates.md",
         "skills/seo-technical/SKILL.md",

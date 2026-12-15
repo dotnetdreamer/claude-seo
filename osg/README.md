@@ -8,7 +8,7 @@ has an SEO view that checks an app's website. It uses this repository in two
 ways:
 
 1. **The checks, copied into the app.** `checks/` is a TypeScript version of
-   five of this repository's Python scripts. The app copies these files at a
+   seven of this repository's Python scripts. The app copies these files at a
    pinned commit (`npm run sync:seo-checks` in the app) and runs them on the
    pages it fetches, in the desktop app and on the web, with no Python.
 2. **The knowledge, read when the view opens.** `manifest.json` lists the
@@ -125,6 +125,12 @@ any difference in a finding, its evidence text, a count, a fact or a verdict:
 - `tests/webkit.test.ts`: no lookbehind and no `i` or `v` flag in any literal,
   or in any pattern built while every module loads and every check runs.
 
+One test is about `manifest.json` instead:
+
+- `tests/manifest.test.ts`: every file it names exists, and each job's files
+  fit its `maxCharacters` together. The app skips a file that doesn't fit and
+  shows no message.
+
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 OSG_PARITY_PYTHON=.venv/bin/python node --test osg/tests/*.test.ts
@@ -139,9 +145,9 @@ different depth, and the last part of the JSON-LD test says so.
 
 Ask Claude Code in this repository to follow
 [`skills/osg-sync/SKILL.md`](skills/osg-sync/SKILL.md). It runs the parity
-tests, reads what changed in the four scripts, updates `checks/` to match,
-adds a fixture for anything new, and checks that every path in
-`manifest.json` still exists. Then copy the checks into the app with
+tests, reads what changed in the seven scripts, updates `checks/` to match,
+adds a fixture for anything new, and checks that every file in
+`manifest.json` still exists and fits. Then copy the checks into the app with
 `npm run sync:seo-checks`.
 
 ## Licence
